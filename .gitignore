@@ -1,4 +1,5 @@
 # Entorno y resultados generados por el pipeline local o Jenkins.
 .ci-venv/
+.ci-tools/
 .ci-reports/
 qa/serenity/target/

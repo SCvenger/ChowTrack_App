@@ -1,10 +1,11 @@
 # Pruebas de ChowTrack: cómo ejecutarlas y qué verifican
 
-Última verificación: 18 de noviembre de 2026. Resultado: **112/112 en backend** y **22/22 en frontend**.
+Última verificación local: 2 de diciembre de 2026. Resultado: **112/112 en backend** y **22/22 en frontend**.
 
 Todos los comandos son de **PowerShell** y parten de la raíz del proyecto
-(`C:\Users\leona\Integrador\ChowTrack_App`). No hace falta internet, Supabase real
-ni el emulador: las pruebas usan dobles (*mocks*) de la base de datos.
+(`C:\Users\leona\Integrador\ChowTrack_App`). La primera preparación descarga
+dependencias. Las pruebas usan dobles (*mocks*) de la base de datos y se ejecutan
+sin Supabase real ni emulador.
 
 ---
 
@@ -24,14 +25,58 @@ En Serenity, cada archivo de pruebas aparece como una *feature*
 (por ejemplo "Backend - Endpoints con Supabase simulado") y cada prueba como un
 escenario, con etiquetas `Backend`/`Frontend` y `pytest`/`flutter test`.
 
+### Capturas de Flutter
+
+El pipeline y el script local guardan PNG del último fotograma de cinco pruebas
+visuales: acceso, indicador de progreso, detalle de mascota en casa y perdida,
+y el formulario de salud con un campo obligatorio vacío. El capturador se activa
+mediante `CHOWTRACK_SCREENSHOTS` antes de que Flutter desmonte los widgets. Los PNG
+quedan en `.ci-reports/frontend/capturas/` y Serenity muestra cada uno en el último
+paso del escenario correspondiente. Las pruebas de lógica y los formularios
+que cierran la pantalla al guardar conservan su resultado en el reporte.
+Inter se incluye entre los recursos de Flutter con su licencia OFL para que la
+aplicación y las pruebas puedan cargar la tipografía sin red.
+
+### Escenarios Gherkin (`qa/features/`)
+
+Hay 10 archivos `.feature` en español (6 de backend y 4 de frontend), uno por archivo
+de pruebas, con 98 escenarios que describen en Dado / Cuando / Entonces las
+**134 ejecuciones existentes**. No son pruebas nuevas: cada escenario está enlazado con
+su prueba real mediante una etiqueta.
+
+```gherkin
+@pytest:test_marcar_como_perdida_guarda_coordenadas
+Escenario: Presionar "PERDÍ A MI MASCOTA" guarda la ubicación
+  Dado que la mascota p1 pertenece al usuario
+  Cuando el usuario cambia su estado a "lost" en (-17.3895, -66.1568)
+  Entonces la respuesta es 200 con el estado "lost"
+```
+
+- `@pytest:<función>` enlaza con una prueba del backend.
+- `@flutter:<nombre>` enlaza con una prueba de Flutter (nombre completo sin tildes, en
+  minúsculas y con guiones).
+- Las pruebas parametrizadas usan **Esquema del escenario**: la fila n de `Ejemplos`
+  corresponde a la ejecución n de la prueba.
+- El resultado de cada escenario es **siempre el de pytest o flutter test**. Cucumber
+  no ejecuta estos archivos. Si la prueba falla, el escenario sale en rojo con el error
+  en su último paso.
+- El conversor avisa si una prueba no tiene escenario o si un escenario no tiene prueba.
+  Si agregas una prueba nueva, agrega también su escenario.
+
+### Regenerar Serenity sin volver a ejecutar las pruebas
+
+Si ya tienes resultados en `.ci-reports` y solo cambiaste los `.feature`, basta con
+los pasos 3 y 4 (convertir y `mvn verify`). Ten en cuenta que el reporte usará esos
+resultados guardados, no una ejecución nueva.
+
 ### Requisitos (una sola vez)
 
 | Herramienta | Comprobar con | Ruta en esta PC |
 |---|---|---|
 | Python con dependencias de prueba | `backend\UniTest\.venv\Scripts\python.exe -m pytest --version` | `backend\UniTest\.venv` |
-| Flutter | `flutter --version` | `C:\src\flutter` |
+| Flutter | `flutter --version` | SDK en PATH o ruta a `flutter.bat` |
 | Java (JDK 17 o superior) | `java -version` | JDK 25 |
-| Maven | `& "C:\Users\leona\Downloads\apache-maven-3.10.0-bin\apache-maven-3.10.0\bin\mvn.cmd" -v` | Maven 3.10.0 |
+| Maven | `mvn -v` | Maven 3.9.11 o superior en PATH o ruta a `mvn.cmd` |
 
 ### Opción rápida: un solo comando
 
@@ -42,14 +87,18 @@ powershell -ExecutionPolicy Bypass -File qa\serenity\ejecutar_local.ps1 -Abrir
 ```
 
 Ejecuta backend, frontend y Serenity en orden, muestra un resumen y, con `-Abrir`,
-abre el reporte en el navegador.
+abre el reporte en el navegador. Si las herramientas están fuera de PATH, indica
+sus rutas con `-Flutter` y `-Maven`. El reporte completo también queda en
+`.ci-reports/serenity.zip`. Ejecuta `flutter pub get` en `frontend/` al preparar
+las dependencias. En Windows, este paso puede requerir el modo de desarrollador
+para crear los enlaces simbólicos de los plugins.
 
 ### Opción paso a paso (los mismos comandos que el Jenkinsfile)
 
 ```powershell
 # 0) Desde la raíz del proyecto
 cd C:\Users\leona\Integrador\ChowTrack_App
-$MVN = "C:\Users\leona\Downloads\apache-maven-3.10.0-bin\apache-maven-3.10.0\bin\mvn.cmd"
+$MVN = (Get-Command mvn.cmd).Source
 $REP = "$PWD\.ci-reports"
 New-Item -ItemType Directory -Force "$REP\backend", "$REP\frontend" | Out-Null
 
@@ -61,16 +110,19 @@ cd backend\UniTest
   --cov --cov-config=.coveragerc --cov-report="html:$REP\backend\cobertura"
 cd ..\..
 
-# 2) Pruebas frontend → JSON
+# 2) Pruebas frontend → JSON y capturas
 cd frontend
+$env:CHOWTRACK_SCREENSHOTS = "$REP\frontend\capturas"
+flutter pub get
 flutter test --no-pub --file-reporter "json:$REP\frontend\resultados.json"
+Remove-Item Env:CHOWTRACK_SCREENSHOTS
 cd ..
 
 # 3) Convertir resultados al formato Serenity
-backend\UniTest\.venv\Scripts\python.exe qa\serenity\resultados_a_serenity.py
+backend\UniTest\.venv\Scripts\python.exe qa\serenity\resultados_a_serenity.py --exigir-resultados
 
 # 4) Generar el reporte Serenity (NO usar "clean": borraría los JSON del paso 3)
-& $MVN -f qa\serenity\pom.xml verify
+& $MVN -itr -f qa\serenity\pom.xml verify
 
 # 5) Abrir el reporte
 start qa\serenity\target\site\serenity\index.html
@@ -281,20 +333,23 @@ error de OpenCV, que se verifican con los scripts de `backend/tests/`
   (`chowtrack.onrender.com`) esté funcionando.
 - La validación con fotos reales de narices se hace aparte con
   `backend/tests/registro.py` y `coincidencia.py`.
-- Las pruebas Flutter en Jenkins quedan en la consola; aún no se publica un reporte
-  estructurado del frontend en Jenkins.
+- Jenkins publica los casos de Flutter en Serenity y conserva su JSON como artefacto.
+  La vista JUnit de Jenkins muestra los casos de pytest.
 
 ---
 
 ## 5. Ejecutar en Jenkins
 
 El trabajo **`ChowTrack`** (Pipeline, `https://github.com/SCvenger/ChowTrack_App.git`,
-rama `*/main`, `Jenkinsfile`) ejecuta lo mismo que la sección 1, en este orden:
-preparar el entorno Python, pruebas backend, `flutter pub get`, pruebas frontend y
-**Reporte Serenity** (usa las herramientas `JDK 25` y `Maven 3.10.0` de Jenkins).
+rama `*/main`, `Jenkinsfile`) ejecuta pytest, Flutter con capturas y el reporte
+Serenity. Usa la herramienta `JDK 25` de Jenkins.
 
 1. Abrir `http://localhost:8080/job/ChowTrack/` e iniciar sesión.
-2. Pulsar **Construir ahora** (*Build Now*). Dura unos 5 minutos.
+2. Comprobar las herramientas del agente. Si Flutter vive fuera de
+   `C:\src\flutter`, configurar `CHOWTRACK_FLUTTER_CMD` en las propiedades del
+   nodo con la ruta a `flutter.bat`. En **Administrar Jenkins → Herramientas**,
+   comprobar que la instalación llamada `Maven 3.10.0` apunta a un Maven
+   disponible. Pulsar **Construir ahora**.
 3. Revisar los resultados de la ejecución:
 
 | Reporte | URL |
@@ -316,7 +371,19 @@ aprobadas. Serenity generó el reporte con las 134 pruebas y se publicaron los r
 > **Gráficos e íconos de Serenity dentro de Jenkins.** Jenkins sirve los reportes
 > HTML con una política de seguridad (CSP) que bloquea su JavaScript y sus fuentes.
 > Por eso, dentro de Jenkins, el reporte muestra los datos sin gráficos (igual que en
-> Taller QA). Para verlo completo: en la página del reporte pulsa **Zip**, descomprime
-> y abre `index.html`. Otra opción es usar el reporte local de la sección 0.
-> También se puede relajar la CSP de Jenkins, pero eso cambia su seguridad y debe
-> decidirlo el administrador.
+> Taller QA). Para verlo completo, descarga `serenity.zip` en **Artefactos**, extrae
+> el contenido y abre `serenity/index.html`. Para habilitar gráficos en el navegador de
+> Jenkins, el administrador puede configurar una [URL de recursos en otro host](https://www.jenkins.io/doc/book/security/user-content/#resource-root-url).
+
+## 6. Separación de QA
+
+Las suites unitarias importan código de la aplicación y se ejecutan sobre el mismo
+commit que Jenkins acaba de obtener. Los escenarios y la generación del reporte
+viven en `qa/`. Para trabajar en QA de forma independiente, se puede usar una rama
+del mismo repositorio y apuntar un trabajo de Jenkins a esa rama.
+
+Un repositorio de QA independiente sirve para futuras pruebas de caja negra
+contra un ambiente de staging, cuando se quiera versionarlas y ejecutarlas por
+separado. Un fork replica el repositorio completo y requiere sincronizarlo con el
+original. Si la consigna exige un fork o un repositorio separado, conviene confirmar
+cuál de los dos entregables espera.
